@@ -54,6 +54,35 @@ def configure_model(
     )
     logging.info("===========MODEL DETAILS===========")
 
+    # Polaron charge-state flag adds one column to node_attrs, so everything
+    # that multiplies node_attrs by a per-element table needs the extra
+    # pseudo-element: pad the E0 table with a zero BEFORE the scaling
+    # statistics below use it (the polaron's energy is learned by the
+    # network, not given a reference E0).
+    n_polaron_cols = 1 if getattr(args, "polaron_flags_key", None) else 0
+    if getattr(args, "polaron_magmoms_key", None) and args.model not in (
+        "MACE",
+        "ScaleShiftMACE",
+        "MACELES",
+    ):
+        raise NotImplementedError(
+            "--polaron_magmoms_key (polaron m_i head) is only supported for "
+            "--model MACE / ScaleShiftMACE / MACELES."
+        )
+    if n_polaron_cols and atomic_energies is not None:
+        atomic_energies = np.concatenate(
+            [
+                np.atleast_2d(atomic_energies),
+                np.zeros((np.atleast_2d(atomic_energies).shape[0], 1)),
+            ],
+            axis=-1,
+        )
+        logging.info(
+            "Polaron flags enabled: node_attrs gets an extra column "
+            "(num_elements = n_species + 1), E0 of the polaron "
+            "pseudo-element fixed to 0."
+        )
+
     if args.scaling == "no_scaling":
         args.std = 1.0
         if head_configs is not None:
@@ -136,6 +165,14 @@ def configure_model(
             args.model = "FoundationMACELES"
         elif args.model in ("MACE", "ScaleShiftMACE"):
             args.model = "FoundationMACE"
+        if getattr(args, "polaron_flags_key", None) or getattr(
+            args, "polaron_magmoms_key", None
+        ):
+            raise NotImplementedError(
+                "--polaron_flags_key/--polaron_magmoms_key are not supported together with a "
+                "foundation model: the foundation node_attrs width is fixed "
+                "and cannot take the extra polaron column. Train from scratch."
+            )
         model_config_foundation["heads"] = heads
         model_config = model_config_foundation
 
@@ -196,7 +233,8 @@ def configure_model(
             max_ell=args.max_ell,
             interaction_cls=modules.interaction_classes[args.interaction],
             num_interactions=args.num_interactions,
-            num_elements=len(z_table),
+            num_elements=len(z_table) + n_polaron_cols,
+            polaron_head=bool(getattr(args, "polaron_magmoms_key", None)),
             hidden_irreps=o3.Irreps(args.hidden_irreps),
             edge_irreps=o3.Irreps(args.edge_irreps) if args.edge_irreps else None,
             atomic_energies=atomic_energies,

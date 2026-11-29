@@ -202,6 +202,46 @@ class AtomicData(torch_geometric.data.Data):
             torch.tensor(indices, dtype=torch.long).unsqueeze(-1),
             num_classes=len(z_table),
         )
+        # Polaron charge-state encoding (LEOPOLD-style): when the key was
+        # requested, append the 0/1 flag as an extra, last column of the
+        # species one-hot, so a flagged atom reads as its own element. Frames
+        # without the array (e.g. pristine) get a zero column, keeping
+        # node_attrs the same width across the whole dataset. The normalised
+        # array is written back into properties so the generic passthrough
+        # below also stores it as a per-atom field on every AtomicData.
+        if "polaron_flags" in config.properties:
+            flags = config.properties.get("polaron_flags")
+            if flags is None:
+                flags_t = torch.zeros(one_hot.shape[0], 1, dtype=one_hot.dtype)
+            else:
+                flags_t = (
+                    torch.as_tensor(flags).to(one_hot.dtype).reshape(-1, 1)
+                )
+                assert flags_t.shape[0] == one_hot.shape[0], (
+                    f"polaron_flags has {flags_t.shape[0]} entries for "
+                    f"{one_hot.shape[0]} atoms"
+                )
+            one_hot = torch.cat([one_hot, flags_t], dim=-1)
+            config.properties["polaron_flags"] = flags_t
+        # Per-atom polaron magmom targets (m_i head): a frame missing the
+        # array (key requested but absent in that frame) gets zeros, so mixed
+        # datasets still collate into one tensor; non-None values are stored
+        # by the generic passthrough below. The per-frame weight follows the
+        # energy/forces convention: config_from_atoms sets property_weights
+        # to 0.0 when the array is absent, so the filled-in zeros never train
+        # the head; frames with REAL all-zero magmoms (pristine, VO_q+2) keep
+        # weight 1.0 -- m ~ 0 there is a genuine label that teaches the head
+        # not to hallucinate moments.
+        polaron_m_weight = None
+        if "polaron_magmoms" in config.properties:
+            if config.properties["polaron_magmoms"] is None:
+                config.properties["polaron_magmoms"] = torch.zeros(
+                    len(config.atomic_numbers), 1, dtype=torch.get_default_dtype()
+                )
+            w = config.property_weights.get("polaron_magmoms")
+            polaron_m_weight = torch.tensor(
+                1.0 if w is None else w, dtype=torch.get_default_dtype()
+            )
         try:
             head = torch.tensor(heads.index(config.head), dtype=torch.long)
         except ValueError:
@@ -474,6 +514,9 @@ class AtomicData(torch_geometric.data.Data):
             fermi_level=fermi_level,
             external_field=external_field,
         )
+
+        if polaron_m_weight is not None:
+            cls_kwargs["polaron_m_weight"] = polaron_m_weight
 
         # Pass through any extra properties not already handled above.
         for k, v in config.properties.items():

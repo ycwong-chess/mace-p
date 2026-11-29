@@ -781,6 +781,16 @@ def get_loss_fn(
         )
     elif args.loss == "forces_only":
         loss_fn = modules.WeightedForcesLoss(forces_weight=args.forces_weight)
+    elif args.loss == "energy_forces_polaron":
+        if not getattr(args, "polaron_magmoms_key", None):
+            raise ValueError(
+                "--loss energy_forces_polaron requires --polaron_magmoms_key"
+            )
+        loss_fn = modules.WeightedEnergyForcesPolaronLoss(
+            energy_weight=args.energy_weight,
+            forces_weight=args.forces_weight,
+            polaron_m_weight=args.polaron_m_weight,
+        )
     elif args.loss == "virials":
         loss_fn = modules.WeightedEnergyForcesVirialsLoss(
             energy_weight=args.energy_weight,
@@ -902,6 +912,17 @@ def get_swa(
         logging.info(
             f"Stage Two (after {args.start_swa} epochs) with loss function: {loss_fn_energy}, with energy weight : {args.swa_energy_weight}, forces weight : {args.swa_forces_weight}, stress weight : {args.swa_stress_weight}, magforces weight : {args.swa_magforces_weight} and learning rate : {args.swa_lr}"
         )
+    elif args.loss == "energy_forces_polaron":
+        # Keep the polaron m_i term through Stage Two; without this branch the
+        # generic else below would silently drop it from the SWA loss.
+        loss_fn_energy = modules.WeightedEnergyForcesPolaronLoss(
+            energy_weight=args.swa_energy_weight,
+            forces_weight=args.swa_forces_weight,
+            polaron_m_weight=args.polaron_m_weight,
+        )
+        logging.info(
+            f"Stage Two (after {args.start_swa} epochs) with loss function: {loss_fn_energy}, with energy weight : {args.swa_energy_weight}, forces weight : {args.swa_forces_weight}, polaron_m weight : {args.polaron_m_weight} and learning rate : {args.swa_lr}"
+        )
     else:
         loss_fn_energy = modules.WeightedEnergyForcesLoss(
             energy_weight=args.swa_energy_weight,
@@ -1014,6 +1035,7 @@ def get_params_options(
         "field_dependent_charges_maps",
         "local_electron_energy",
         "layer_feature_mixer",
+        "polaron_readout",
     ]
     for submodule_name in optional_submodule_names:
         submodule = getattr(model, submodule_name, None)

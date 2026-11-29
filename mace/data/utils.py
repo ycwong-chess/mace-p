@@ -71,6 +71,15 @@ def update_keyspec_from_kwargs(
         if key in keydict:
             arrays_keys[key[:-4]] = keydict[key]
 
+    # Polaron charge-state flags: only register the key when explicitly set
+    # (its default is None). Its presence in arrays_keys is what switches on
+    # the extra node_attrs column downstream, so a None default must not leak.
+    if keydict.get("polaron_flags_key"):
+        arrays_keys["polaron_flags"] = keydict["polaron_flags_key"]
+    # Per-atom polaron magmom targets (m_i head): same gating as above.
+    if keydict.get("polaron_magmoms_key"):
+        arrays_keys["polaron_magmoms"] = keydict["polaron_magmoms_key"]
+
     # automagically add properties for embeddings
     if keydict.get("embedding_specs") is not None:
         for embed_name, embed_spec in keydict["embedding_specs"].items():

@@ -269,6 +269,67 @@ class WeightedEnergyForcesLoss(torch.nn.Module):
         )
 
 
+def mean_squared_error_polaron_magmoms(
+    ref: Batch, pred: TensorDict, ddp: Optional[bool] = None
+) -> torch.Tensor:
+    # ref["polaron_magmoms"] is (n_atoms, 1) from AtomicData, the prediction
+    # is (n_atoms,); flatten both so the difference stays per-atom.
+    # Per-graph weights repeated to per-atom level (same scheme as forces):
+    # polaron_m_weight is 0.0 for frames without magmom labels, so their
+    # filled-in zero targets never contribute to the loss.
+    num_atoms = ref.ptr[1:] - ref.ptr[:-1]
+    configs_weight = torch.repeat_interleave(ref.weight, num_atoms)
+    configs_m_weight = torch.repeat_interleave(ref.polaron_m_weight, num_atoms)
+    raw_loss = (
+        configs_weight
+        * configs_m_weight
+        * torch.square(
+            ref["polaron_magmoms"].view(-1) - pred["polaron_magmoms"].view(-1)
+        )
+    )
+    return reduce_loss(raw_loss, ddp)
+
+
+class WeightedEnergyForcesPolaronLoss(torch.nn.Module):
+    """Energy + forces + per-atom polaron magmom (LEOPOLD-style m_i) loss."""
+
+    def __init__(
+        self, energy_weight=1.0, forces_weight=1.0, polaron_m_weight=1.0
+    ) -> None:
+        super().__init__()
+        self.register_buffer(
+            "energy_weight",
+            torch.tensor(energy_weight, dtype=torch.get_default_dtype()),
+        )
+        self.register_buffer(
+            "forces_weight",
+            torch.tensor(forces_weight, dtype=torch.get_default_dtype()),
+        )
+        self.register_buffer(
+            "polaron_m_weight",
+            torch.tensor(polaron_m_weight, dtype=torch.get_default_dtype()),
+        )
+
+    def forward(
+        self, ref: Batch, pred: TensorDict, ddp: Optional[bool] = None
+    ) -> torch.Tensor:
+        loss_energy = weighted_mean_squared_error_energy(ref, pred, ddp)
+        loss_forces = mean_squared_error_forces(ref, pred, ddp)
+        loss_m = mean_squared_error_polaron_magmoms(ref, pred, ddp)
+        return (
+            self.energy_weight * loss_energy
+            + self.forces_weight * loss_forces
+            + self.polaron_m_weight * loss_m
+        )
+
+    def __repr__(self):
+        return (
+            f"{self.__class__.__name__}(energy_weight={self.energy_weight:.3f}, "
+            f"forces_weight={self.forces_weight:.3f}, "
+            f"polaron_m_weight={self.polaron_m_weight:.3f})"
+        )
+
+
 class WeightedForcesLoss(torch.nn.Module):
     def __init__(self, forces_weight=1.0) -> None:
         super().__init__()

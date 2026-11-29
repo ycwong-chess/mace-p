@@ -519,6 +519,12 @@ class MACELES(ScaleShiftMACE):
                         ) * eye.unsqueeze(0)
                     node_alphas_list.append(node_alphas)
 
+        polaron_magmoms: Optional[torch.Tensor] = None
+        if hasattr(self, "polaron_head"):
+            polaron_magmoms = self.polaron_readout(
+                node_feats_list[-1], node_heads
+            )[num_atoms_arange, node_heads]
+
         node_feats_out = torch.cat(node_feats_list, dim=-1)
         node_inter_es = torch.sum(torch.stack(node_es_list, dim=0), dim=0)
         node_inter_es = self.scale_shift(node_inter_es, node_heads)
@@ -653,6 +659,7 @@ class MACELES(ScaleShiftMACE):
             "displacement": displacement,
             "hessian": hessian,
             "node_feats": node_feats_out,
+            "polaron_magmoms": polaron_magmoms,
             "les_energy": les_energy,
             "latent_charges": les_result["latent_charges"],
             "latent_dipoles": les_result["latent_dipoles"],

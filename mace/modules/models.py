@@ -81,6 +81,7 @@ class MACE(torch.nn.Module):
         lammps_mliap: Optional[bool] = False,
         readout_cls: Optional[Type[NonLinearReadoutBlock]] = NonLinearReadoutBlock,
         keep_last_layer_irreps: bool = False,
+        polaron_head: bool = False,
     ):
         super().__init__()
         self.register_buffer(
@@ -274,6 +275,22 @@ class MACE(torch.nn.Module):
                     )
                 )
 
+        if polaron_head:
+            # Per-atom polaron magmom head m_i (LEOPOLD-style): same
+            # architecture as the final energy readout, acting on the last
+            # layer's invariant node features. Guarded with hasattr in
+            # forward, like pair_repulsion.
+            self.polaron_readout = readout_cls(
+                hidden_irreps_out,
+                (len(heads) * MLP_irreps).simplify(),
+                gate,
+                o3.Irreps(f"{len(heads)}x0e"),
+                len(heads),
+                cueq_config,
+                oeq_config,
+            )
+            self.polaron_head = True
+
     def forward(
         self,
         data: Dict[str, torch.Tensor],
@@ -395,6 +412,12 @@ class MACE(torch.nn.Module):
             energies.append(energy)
             node_energies_list.append(node_es)
 
+        polaron_magmoms: Optional[torch.Tensor] = None
+        if hasattr(self, "polaron_head"):
+            polaron_magmoms = self.polaron_readout(
+                node_feats_concat[-1], node_heads
+            )[num_atoms_arange, node_heads]
+
         contributions = torch.stack(energies, dim=-1)
         total_energy = torch.sum(contributions, dim=-1)
         node_energy = torch.sum(torch.stack(node_energies_list, dim=-1), dim=-1)
@@ -439,6 +462,7 @@ class MACE(torch.nn.Module):
             "atomic_stresses": atomic_stresses,
             "displacement": displacement,
             "hessian": hessian,
+            "polaron_magmoms": polaron_magmoms,
             "node_feats": node_feats_out,
         }
 
@@ -577,6 +601,12 @@ class ScaleShiftMACE(MACE):
                 ]
             )
 
+        polaron_magmoms: Optional[torch.Tensor] = None
+        if hasattr(self, "polaron_head"):
+            polaron_magmoms = self.polaron_readout(
+                node_feats_list[-1], node_heads
+            )[num_atoms_arange, node_heads]
+
         node_feats_out = torch.cat(node_feats_list, dim=-1)
         node_inter_es = torch.sum(torch.stack(node_es_list, dim=0), dim=0)
         node_inter_es = self.scale_shift(node_inter_es, node_heads)
@@ -624,6 +654,7 @@ class ScaleShiftMACE(MACE):
             "atomic_stresses": atomic_stresses,
             "hessian": hessian,
             "displacement": displacement,
+            "polaron_magmoms": polaron_magmoms,
             "node_feats": node_feats_out,
         }
 

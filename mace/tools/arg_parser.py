@@ -740,6 +740,35 @@ def build_default_arg_parser() -> argparse.ArgumentParser:
         default=DefaultKeys.TOTAL_CHARGE.value,
     )
     parser.add_argument(
+        "--polaron_flags_key",
+        help=(
+            "Key of the per-atom polaron charge-state flags (0/1) in the training "
+            "xyz. When set, the flag is appended as an extra column to the species "
+            "one-hot (node_attrs), so a flagged atom is treated as its own element "
+            "(LEOPOLD-style polaron encoding). Frames without the array get all "
+            "zeros. Default: disabled."
+        ),
+        type=str,
+        default=None,
+    )
+    parser.add_argument(
+        "--polaron_magmoms_key",
+        help=(
+            "Key of the per-atom polaron magmom targets (m_i) in the training "
+            "xyz (e.g. decomposed_magmoms). When set, the model gets an extra "
+            "per-atom scalar readout head trained on these values "
+            "(use --loss energy_forces_polaron). Default: disabled."
+        ),
+        type=str,
+        default=None,
+    )
+    parser.add_argument(
+        "--polaron_m_weight",
+        help="weight of the per-atom polaron magmom (m_i) loss term",
+        type=float,
+        default=10.0,
+    )
+    parser.add_argument(
         "--embedding_specs",
         help=(
             "Dict of feature‐spec dictionaries. "
@@ -786,6 +815,7 @@ def build_default_arg_parser() -> argparse.ArgumentParser:
             "universal",
             "energy_forces_dipole",
             "l1l2energyforces",
+            "energy_forces_polaron",
         ],
     )
     parser.add_argument(
